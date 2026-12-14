@@ -9,6 +9,9 @@
  */
 
 #include "editor.h"
+#include <ctype.h>
+
+int dirty;
 
 /* ============================================================
  * GLOBAL TANIMLAR (extern'ler editor.h'de bildirildi)
@@ -140,161 +143,66 @@ static void maybe_gc(void)
  *   G           → garbageCollection()
  *   Q           → çıkış
  * ============================================================ */
-void run_editor(void)
+void run_editor(char *initial)
 {
-    char cmd_buf[300];   /* Kullanıcının girdiği komut satırı */
-    int  ch;             /* Basılan tuş */
-
-    /* ncurses başlat (kişi 2'nin fonksiyonu) */
+    char cmd[300];
     init_ui();
-
-    /* İlk ekranı çiz */
+    if (initial) edit(initial);
     print_text();
-
-    /* ---------- ANA DÖNGÜ ---------- */
-    while (1) {
-
-        /* Komut satırını göster */
-        move(LINES - 1, 0);
-        clrtoeol();
-        printw("> ");
-        refresh();
-
-        /* Komut oku (ncurses'in getch yerine satır okuyalım) */
-        echo();
-        getnstr(cmd_buf, sizeof(cmd_buf) - 1);
-        noecho();
-
-        /* Boş komut → yok say */
-        if (cmd_buf[0] == '\0') continue;
-
-        /* Büyük harfe çevir (e ve E aynı çalışsın) */
-        char cmd = (char)toupper((unsigned char)cmd_buf[0]);
-
-        /* ------ KOMUT AYIRT ------ */
-        switch (cmd) {
-
-        /* ---- E: Dosya Aç ---- */
+    while (prompt("> ", cmd, sizeof cmd)) {
+        int action = toupper((unsigned char)cmd[0]);
+        switch (action) {
         case 'E': {
-            char filename[256] = {0};
-            /* "E dosyaadi" formatından dosya adını al */
-            if (sscanf(cmd_buf + 1, " %255s", filename) == 1) {
-                edit(filename);
-                strncpy(current_file, filename, 255);
-            } else {
-                /* Dosya adı verilmemişse sor */
-                move(LINES - 1, 0);
-                clrtoeol();
-                printw("Dosya adi: ");
-                echo();
-                getnstr(filename, 255);
-                noecho();
-                if (filename[0] != '\0') {
-                    edit(filename);
-                    strncpy(current_file, filename, 255);
-                }
+            char filename[256];
+            char *path = cmd + 1;
+            while (*path == ' ') ++path;
+            if (!*path) {
+                if (!prompt("Dosya adi: ", filename, sizeof filename)) break;
+                path = filename;
             }
-            print_text();
+            if (strlen(path) >= sizeof current_file) status("Dosya adi cok uzun");
+            else if (*path && (!dirty || confirm("Degisiklikler silinsin mi?"))) edit(path);
             break;
         }
-
-        /* ---- P: Ekrana Yaz ---- */
-        case 'P':
-            print_text();
-            break;
-
-        /* ---- I: Satır Ekle ---- */
-        case 'I': {
-            int idx = cursorLine();
-            insert_line(idx);
-            op_count++;          /* İşlem sayacını artır */
-            maybe_gc();          /* Gerekirse otomatik GC */
-            print_text();
-            break;
-        }
-
-        /* ---- D: Satır Sil ---- */
+        case 'I':
         case 'D': {
-            int idx = cursorLine();
-            delete_line(idx);
-            op_count++;
-            maybe_gc();
-            print_text();
-            break;
-        }
-
-        /* ---- R: Karakter Değiştir ---- */
-        case 'R': {
-            int line_idx = cursorLine();
-            int char_idx = cursorChar();
-            replace_char(char_idx, line_idx);
-            print_text();
-            break;
-        }
-
-        /* ---- S: Kaydet ---- */
-        case 'S':
-            save();
-            move(LINES - 2, 0);
-            clrtoeol();
-            printw("[ Dosya kaydedildi: %s ]", current_file);
-            refresh();
-            napms(1000);
-            break;
-
-        /* ---- G: Manuel Garbage Collection ---- */
-        case 'G': {
-            int freed = garbageCollection();
-            move(LINES - 2, 0);
-            clrtoeol();
-            printw("[ GC tamamlandi: %d satir geri kazanildi ]", freed);
-            refresh();
-            napms(1200);
-            print_text();
-            break;
-        }
-
-        /* ---- Q: Çıkış ---- */
-        case 'Q':
-            /* Kaydedilmemiş değişiklik uyarısı */
-            move(LINES - 1, 0);
-            clrtoeol();
-            printw("Kaydedilmeden cikmak istiyor musunuz? (E/H): ");
-            refresh();
-            ch = getch();
-            if (ch == 'E' || ch == 'e') {
-                close_ui();
-                return;   /* Döngüden çık */
+            if (action == 'D' && head == -1) {
+                status("Silinecek satir yok");
+                break;
+            }
+            int i = head == -1 ? -1 : cursorLine();
+            if (action == 'I' ? insert_line(i) : delete_line(i)) {
+                dirty = 1;
+                ++op_count;
+                maybe_gc();
             }
             break;
-
-        default:
-            move(LINES - 2, 0);
-            clrtoeol();
-            printw("[ Bilinmeyen komut: '%c' — E/I/D/R/P/S/G/Q ]", cmd);
-            refresh();
-            napms(900);
+        }
+        case 'R': {
+            int i = cursorLine();
+            if (i >= 0) replace_char(cursorChar(), i);
             break;
         }
+        case 'S': save(); break;
+        case 'G': garbageCollection(); break;
+        case 'Q':
+            if (confirm("Cikmak istiyor musunuz?")) {
+                close_ui();
+                return;
+            }
+            break;
+        case 'P': break;
+        case 0: continue;
+        default: status("Bilinmeyen komut");
+        }
+        print_text();
     }
+    close_ui();
 }
 
-
-/* ============================================================
- * MAIN — Programın Giriş Noktası
- * ============================================================ */
 int main(int argc, char *argv[])
 {
-    /* Eğer komut satırından dosya adı verilmişse hemen aç */
-    if (argc == 2) {
-        /* editor.h'deki run_editor başlamadan önce edit çağrılamaz
-         * (ncurses henüz başlamadı). Sadece dosya adını saklayalım. */
-        strncpy(current_file, argv[1], 255);
-    }
-
-    /* Ana döngüyü başlat */
-    run_editor();
-
-    printf("Cikis yapildi.\n");
+    if (argc > 2 || (argc == 2 && strlen(argv[1]) >= sizeof current_file)) return 1;
+    run_editor(argc == 2 ? argv[1] : NULL);
     return 0;
 }

@@ -40,14 +40,18 @@ void edit(char *filename);
 void save(void);
 
 // Kişi 2
+extern int dirty;
+void status(const char *message);
+int prompt(const char *label, char *out, int size);
+int confirm(const char *question);
 void init_ui(void);
 void close_ui(void);
 int  cursorLine(void);
 int  cursorChar(void);
 
 // Kişi 3
-void insert_line(int index);
-void delete_line(int index);
+int insert_line(int index);
+int delete_line(int index);
 
 // Kişi 4
 void replace_char(int char_index, int line_index);
@@ -55,6 +59,6 @@ void print_text(void);
 
 // Kişi 5 (Sen!)
 int  garbageCollection(void);
-void run_editor(void);
+void run_editor(char *initial);
 
 #endif // EDITOR_H
